@@ -1,0 +1,247 @@
+<!doctype html><html lang="lt"><head><meta charset="utf-8">
+<!-- REUSABLE INFOGRAPHIC ENGINE. Measured-zone layout: CSS grid header / field / footer, so text can never
+     overlap the chart. SVG primitives: lineArea, columns, diverging, ridgeline, dualArea, lollipop, dualBars,
+     donutShare, isotype.
+     Usage: python3 freeze-timeseries.py writes data.json (see SKILL.md), then
+            node render.mjs --dir . --styles 1,2   (or open engine.html?s=N over a local http server).
+     To make your own graphic: copy the closest STYLES[n], swap the data and the copy, add a new number.
+     The 15 STYLES below are worked examples on real Lithuanian official statistics. Their headlines are
+     written for the frozen data, so re-check every claim after refreshing data.json.
+     Optional ?d=other.json loads another data file with the same shape. -->
+<title>Infografikos variklis</title>
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Anton&family=Archivo:wght@400;600;800;900&family=Bebas+Neue&family=DM+Sans:wght@400;500;700&family=Fraunces:opsz,wght@9..144,400;9..144,600;9..144,900&family=Hanken+Grotesk:wght@400;500;700;800&family=Outfit:wght@400;600;800;900&family=Space+Grotesk:wght@400;500;700&family=Space+Mono:wght@400;700&display=swap" rel="stylesheet">
+<style>
+  *{margin:0;padding:0;box-sizing:border-box}
+  html,body{background:#cfcfcf}
+  #card{width:1080px;height:1350px;position:relative;overflow:hidden;display:grid;grid-template-rows:auto 1fr auto}
+  #hd{padding:60px 68px 8px}
+  #field{position:relative;overflow:hidden;margin:6px 60px 0}
+  #ft{padding:18px 68px 40px;display:flex;align-items:center;gap:14px}
+  .eyebrow{font-weight:800;letter-spacing:.14em;text-transform:uppercase;font-size:15px;display:flex;gap:10px;align-items:center}
+  .eyebrow .dot{width:9px;height:9px;border-radius:50%}
+  h1{font-size:58px;line-height:1.03;margin:15px 0 12px;letter-spacing:-.01em;text-wrap:balance}
+  .dek{font-size:20px;line-height:1.42;max-width:800px}
+  .statrow{display:flex;align-items:flex-end;gap:18px;margin-top:20px}
+  .bignum{font-size:104px;line-height:.86;letter-spacing:-.02em}
+  .unit{font-size:25px;font-weight:700;padding-bottom:12px}
+  .chip{font-size:16px;font-weight:800;padding:6px 13px;border-radius:999px;margin-bottom:12px;white-space:nowrap}
+  .ftbar{width:34px;height:34px;border-radius:8px;display:grid;place-items:center;font-weight:900;font-size:15px;flex:none}
+  .ftxt{font-size:14px;line-height:1.35}
+  svg{display:block;width:100%;height:100%;overflow:visible}
+  text{dominant-baseline:auto}
+</style></head>
+<body><div id="card"><div id="hd"></div><div id="field"></div><div id="ft"></div></div>
+<script>
+const S=+(new URLSearchParams(location.search).get('s')||1);
+const HD=document.getElementById('hd'),FT=document.getElementById('ft'),FIELD=document.getElementById('field'),CARD=document.getElementById('card');
+const F={Anton:"'Anton',sans-serif",Archivo:"'Archivo',sans-serif",Bebas:"'Bebas Neue',sans-serif",DM:"'DM Sans',sans-serif",Fr:"'Fraunces',serif",Hk:"'Hanken Grotesk',sans-serif",Out:"'Outfit',sans-serif",SG:"'Space Grotesk',sans-serif",SM:"'Space Mono',monospace"};
+const NS='http://www.w3.org/2000/svg';
+const nb=' '; // regular no-break space: visible at every size and in every font
+function fmt(v,dec=0){const neg=v<0;let s=Math.abs(v).toFixed(dec),[i,d]=s.split('.');i=i.replace(/\B(?=(\d{3})+(?!\d))/g,nb);return (neg?'−':'')+i+(d?','+d:'');}
+function toNum(t){let m;if(m=/^(\d{4})M(\d{2})$/.exec(t))return +m[1]+(+m[2]-1)/12;if(m=/^(\d{4})K(\d)$/.exec(t))return +m[1]+(+m[2]-1)/4;if(m=/^(\d{4})$/.exec(t))return +m[1];return 0;}
+function periodLabel(t){let m;if(m=/^(\d{4})M(\d{2})$/.exec(t))return m[1]+'-'+m[2];if(m=/^(\d{4})K(\d)$/.exec(t))return m[1]+' K'+m[2];return t;}
+function stepBack(t){return /M\d\d$/.test(t)?12:/K\d$/.test(t)?4:1;}
+function yoy(ind){const s=ind.series,n=s.length,b=stepBack(ind.latest.t);if(n<=b)return null;const now=s[n-1].v,then=s[n-1-b].v;return{pct:(now-then)/Math.abs(then)*100,abs:now-then};}
+const mk=(t,cls,css,html)=>{const e=document.createElement(t);if(cls)e.className=cls;if(css)e.style.cssText=css;if(html!=null)e.innerHTML=html;return e;};
+let DATA=null;const idOf=id=>DATA.indicators.find(x=>x.id===id);
+
+function frame(cfg){
+  CARD.style.background=cfg.bg;HD.style.color=cfg.ink;
+  const chip=cfg.chip?`<span class="chip" style="background:${cfg.chipBg};color:${cfg.chipInk}">${cfg.chip}</span>`:'';
+  HD.innerHTML=`<div class="eyebrow" style="color:${cfg.acc}"><span class="dot" style="background:${cfg.acc}"></span>${cfg.eyebrow}</div>
+    <h1 style="font-family:${cfg.dispF};color:${cfg.ink};${cfg.headCss||''}">${cfg.head}</h1>
+    <div class="dek" style="font-family:${cfg.bodyF};color:${cfg.muted}">${cfg.dek}</div>
+    <div class="statrow"><div class="bignum" style="font-family:${cfg.numF||cfg.dispF};color:${cfg.statCol||cfg.acc}">${cfg.stat}</div>
+    <div class="unit" style="font-family:${cfg.bodyF};color:${cfg.muted}">${cfg.unit}</div>${chip}</div>`;
+  FT.style.color=cfg.footInk||cfg.muted;FT.style.borderTop=`1px solid ${cfg.rule||'rgba(0,0,0,.13)'}`;
+  const src=DATA.source||{};
+  FT.innerHTML=`<div class="ftbar" style="background:${cfg.acc};color:${cfg.bg}">${cfg.mark||'LT'}</div>
+    <div class="ftxt" style="font-family:${cfg.bodyF}">Šaltinis: ${src.name||'nenurodytas'} · ${src.url||''}<br>
+    ${src.producer?src.producer+' · ':''}naujausi duomenys: ${periodLabel(cfg.footDate)}${DATA.fetched?' · paimta '+DATA.fetched:''}</div>`;
+}
+function fb(){return {W:FIELD.clientWidth,H:FIELD.clientHeight};}
+function svg(){const s=document.createElementNS(NS,'svg');const{W,H}=fb();s.setAttribute('viewBox',`0 0 ${W} ${H}`);FIELD.appendChild(s);return s;}
+function el(s,t,a){const e=document.createElementNS(NS,t);for(const k in a)e.setAttribute(k,a[k]);s.appendChild(e);return e;}
+function txt(s,x,y,str,a={}){const e=el(s,'text',{x,y,...a});e.textContent=str;return e;}
+function defs(s){let d=s.querySelector('defs');if(!d)d=el(s,'defs',{});return d;}
+function grad(s,id,c1,c2,o1=.9,o2=.05){const g=el(defs(s),'linearGradient',{id,x1:0,y1:0,x2:0,y2:1});el(g,'stop',{offset:'0%','stop-color':c1,'stop-opacity':o1});el(g,'stop',{offset:'100%','stop-color':c2,'stop-opacity':o2});return `url(#${id})`;}
+function scaleX(series,W,padL,padR){const xs=series.map(p=>toNum(p.t)),mn=Math.min(...xs),mx=Math.max(...xs);return t=>padL+(toNum(t)-mn)/((mx-mn)||1)*(W-padL-padR);}
+function scaleY(vals,H,padT,padB,zero){let mn=Math.min(...vals),mx=Math.max(...vals);
+  if(zero==='exact'){mn=0;mx=mx*1.06;return {f:v=>H-padB-(v-mn)/((mx-mn)||1)*(H-padT-padB),mn,mx};}
+  if(zero)mn=Math.min(0,mn);const sp=(mx-mn)*0.14||1;mn-=sp*0.35;mx+=sp;return {f:v=>H-padB-(v-mn)/((mx-mn)||1)*(H-padT-padB),mn,mx};}
+function yearAxis(s,series,sx,H,padB,col,every=1,labCol){const seen={};const marks=[];const{W}=fb();
+  series.forEach(p=>{const y=Math.floor(toNum(p.t));if(seen[y]||y%every)return;seen[y]=1;marks.push({y,x:sx(p.t)});});
+  // the first year is often just one or two points long: its label would collide with the next one
+  if(marks.length>1&&marks[1].x-marks[0].x<64)marks.shift();
+  marks.forEach((m,k)=>{const{x,y}=m;el(s,'line',{x1:x,y1:6,x2:x,y2:H-padB,stroke:col,'stroke-width':1,'stroke-dasharray':'2 7',opacity:.45});
+    const first=k===0,anchor=first?'start':(x>W-26?'end':'middle');const lx=first?Math.max(x-3,1):x;
+    txt(s,lx,H-padB+24,String(y),{fill:labCol||col,'text-anchor':anchor,'font-family':F.SG,'font-size':14,'font-weight':600,opacity:.8});});}
+
+// ---------- primitives ----------
+function lineArea(ind,o){const s=svg();const{W,H}=fb();const padL=6,padR=o.padR??22,padT=30,padB=36;
+  const ser=ind.series,vals=ser.map(p=>p.v);const sx=scaleX(ser,W,padL,padR),sy=scaleY(vals,H,padT,padB,o.zero);
+  yearAxis(s,ser,sx,H,padB,o.grid,o.every||1,o.muted);
+  let d='',a='';ser.forEach((p,i)=>{const x=sx(p.t),y=sy.f(p.v);d+=(i?'L':'M')+x+','+y+' ';});
+  a=d+`L${sx(ser[ser.length-1].t)},${H-padB} L${sx(ser[0].t)},${H-padB} Z`;
+  const fill=o.gradTop?grad(s,'ga'+ind.id,o.gradTop,o.gradBot||o.stroke,o.go1??.55,o.go2??.02):o.fill;
+  // area fill only on a true-zero axis (an area from a cut axis exaggerates change); otherwise line + note
+  if(o.zero)el(s,'path',{d:a,fill});
+  else txt(s,padL,14,'Vertikali ašis nepradedama nuo nulio',{fill:o.muted,'font-family':F.SG,'font-size':13,'font-weight':600});
+  el(s,'path',{d,fill:'none',stroke:o.stroke,'stroke-width':o.sw||4,'stroke-linejoin':'round','stroke-linecap':'round'});
+  // last point (label anchored LEFT of dot so it never clips the right edge)
+  const lp=ser[ser.length-1],lx=sx(lp.t),ly=sy.f(lp.v);
+  el(s,'circle',{cx:lx,cy:ly,r:8,fill:o.stroke,stroke:o.bg||'#fff','stroke-width':3});
+  txt(s,lx+4,ly-36,fmt(lp.v,ind.decimals),{fill:o.ink,'font-family':o.numF,'font-size':29,'font-weight':800,'text-anchor':'end'});
+  txt(s,lx+4,ly-18,periodLabel(lp.t),{fill:o.muted,'font-family':F.SG,'font-size':14,'text-anchor':'end'});
+  // annotate extreme
+  if(o.markPeak){const pk=ser.reduce((a,b)=>b.v>a.v?b:a);if(pk!==lp){const px=sx(pk.t),py=sy.f(pk.v);el(s,'circle',{cx:px,cy:py,r:5,fill:o.ink});txt(s,px,py-16,o.peakTxt||('Aukščiausias · '+fmt(pk.v,ind.decimals)),{fill:o.ink,'font-family':o.bodyF,'font-size':15,'font-weight':700,'text-anchor':'middle'});}}
+  if(o.markLow){const lo=ser.reduce((a,b)=>b.v<a.v?b:a);const px=sx(lo.t),py=sy.f(lo.v);el(s,'circle',{cx:px,cy:py,r:5,fill:o.ink});txt(s,px,py+26,(o.lowTxt||'Žemiausias')+' · '+fmt(lo.v,ind.decimals),{fill:o.ink,'font-family':o.bodyF,'font-size':14,'font-weight':700,'text-anchor':'middle'});}
+}
+function columns(ind,o){const s=svg();const{W,H}=fb();const padL=8,padR=o.padR??20,padT=30,padB=36;
+  const ser=ind.series.slice(-(o.last||ind.series.length)),vals=ser.map(p=>p.v),sy=scaleY(vals,H,padT,padB,'exact');
+  yearAxis(s,ser,scaleX(ser,W,padL,padR),H,padB,o.grid,o.every||1);
+  const bw=(W-padL-padR)/ser.length*0.62;const sx=scaleX(ser,W,padL+bw/2,padR+bw/2);
+  ser.forEach((p,i)=>{const x=sx(p.t),y=sy.f(p.v),h=H-padB-y,last=i===ser.length-1;
+    el(s,'rect',{x:x-bw/2,y,width:bw,height:Math.max(0,h),rx:o.rx??3,fill:last?o.accent:o.bar});});
+  const lp=ser[ser.length-1],lx=sx(lp.t),ly=sy.f(lp.v);
+  txt(s,lx,ly-14,fmt(lp.v,ind.decimals),{fill:o.ink,'font-family':o.numF,'font-size':26,'font-weight':800,'text-anchor':'middle'});
+}
+function diverging(ind,o){const s=svg();const{W,H}=fb();const padL=8,padR=20,padT=28,padB=40;
+  const ser=ind.series.slice(-(o.last||ind.series.length)),vals=ser.map(p=>p.v);
+  let mx=Math.max(...vals.map(Math.abs));const zero=(padT+ (H-padB))/2;const half=(H-padB-padT)/2-6;
+  const bw=(W-padL-padR)/ser.length*0.6;const sx=scaleX(ser,W,padL+bw/2,padR+bw/2);
+  el(s,'line',{x1:padL,y1:zero,x2:W-padR,y2:zero,stroke:o.ink,'stroke-width':1.5});
+  const seen={};ser.forEach(p=>{const y=Math.floor(toNum(p.t));if(seen[y]||y%(o.every||1))return;seen[y]=1;const x=sx(p.t);txt(s,x,H-padB+24,String(y),{fill:o.grid,'font-family':F.SG,'font-size':14,'font-weight':600,'text-anchor':'middle'});});
+  ser.forEach((p,i)=>{const x=sx(p.t),h=Math.abs(p.v)/mx*half,y=p.v>=0?zero-h:zero,last=i===ser.length-1;
+    el(s,'rect',{x:x-bw/2,y,width:bw,height:Math.max(1.5,h),rx:2,fill:last?o.accent:(p.v>=0?o.pos:o.neg)});});
+  const lp=ser[ser.length-1],lx=sx(lp.t);txt(s,lx+bw/2,(lp.v>=0?zero+30:zero-14),(lp.v>=0?'+':'−')+fmt(Math.abs(lp.v),ind.decimals)+nb+'%',{fill:o.ink,'font-family':o.numF,'font-size':24,'font-weight':800,'text-anchor':'end'});
+}
+function ridgeline(ind,o){const s=svg();const{W,H}=fb();const padL=6,padR=16,padT=40,padB=36;
+  const ser=ind.series,vals=ser.map(p=>p.v),sx=scaleX(ser,W,padL,padR),sy=scaleY(vals,H,padT,padB,'exact');
+  yearAxis(s,ser,sx,H,padB,o.grid,o.every||1,o.muted);
+  let d='';ser.forEach((p,i)=>{d+=(i?'L':'M')+sx(p.t)+','+sy.f(p.v)+' ';});
+  const a=d+`L${sx(ser[ser.length-1].t)},${H-padB} L${sx(ser[0].t)},${H-padB} Z`;
+  el(s,'path',{d:a,fill:grad(s,'rg',o.gradTop,o.gradBot,.85,.08)});
+  el(s,'path',{d,fill:'none',stroke:o.stroke,'stroke-width':3.5,'stroke-linejoin':'round'});
+  const pk=ser.reduce((a,b)=>b.v>a.v?b:a),px=sx(pk.t),py=sy.f(pk.v);
+  el(s,'line',{x1:px,y1:py,x2:px,y2:py-14,stroke:o.ink,'stroke-width':1.5});
+  el(s,'circle',{cx:px,cy:py,r:6,fill:o.ink});
+  txt(s,px,py-38,'Viršūnė '+fmt(pk.v,ind.decimals)+nb+'%',{fill:o.ink,'font-family':o.dispF,'font-size':22,'font-weight':800,'text-anchor':'middle'});
+  txt(s,px,py-20,periodLabel(pk.t),{fill:o.muted,'font-family':F.SG,'font-size':14,'text-anchor':'middle'});
+  const lp=ser[ser.length-1],lx=sx(lp.t),ly=sy.f(lp.v);el(s,'circle',{cx:lx,cy:ly,r:7,fill:o.stroke,stroke:o.bg,'stroke-width':3});
+  txt(s,lx-6,ly-14,fmt(lp.v,ind.decimals)+nb+'%',{fill:o.ink,'font-family':o.numF,'font-size':24,'font-weight':800,'text-anchor':'end'});
+}
+function dualArea(a,b,o){const s=svg();const{W,H}=fb();const padL=6,padR=150,padT=30,padB=36;
+  const all=a.series.map(p=>p.v).concat(b.series.map(p=>p.v)),sx=scaleX(a.series,W,padL,padR),sy=scaleY(all,H,padT,padB,'exact');
+  yearAxis(s,a.series,sx,H,padB,o.grid,o.every||1);
+  function area(ser,fill,stroke){let d='';ser.forEach((p,i)=>{d+=(i?'L':'M')+sx(p.t)+','+sy.f(p.v)+' ';});const ar=d+`L${sx(ser[ser.length-1].t)},${H-padB} L${sx(ser[0].t)},${H-padB} Z`;el(s,'path',{d:ar,fill});el(s,'path',{d,fill:'none',stroke,'stroke-width':3.5,'stroke-linejoin':'round'});}
+  area(b.series,o.fillB,o.strokeB); // imports behind
+  area(a.series,o.fillA,o.strokeA); // exports front
+  [[a,o.strokeA],[b,o.strokeB]].forEach(([ind,c])=>{const lp=ind.series[ind.series.length-1],lx=sx(lp.t),ly=sy.f(lp.v);el(s,'circle',{cx:lx,cy:ly,r:7,fill:c,stroke:o.bg,'stroke-width':3});txt(s,lx+14,ly+6,ind.tag+' '+fmt(lp.v,0),{fill:c,'font-family':o.bodyF,'font-size':17,'font-weight':800,'text-anchor':'start'});});
+}
+function lollipop(ind,o){const s=svg();const{W,H}=fb();const padL=54,padR=40,padT=34,padB=40;
+  const ser=ind.series,vals=ser.map(p=>p.v),sy=scaleY(vals,H,padT,padB,'exact'),sx=scaleX(ser,W,padL,padR);
+  el(s,'line',{x1:padL-10,y1:H-padB,x2:W-padR,y2:H-padB,stroke:o.grid,'stroke-width':1.5});
+  txt(s,padL-16,H-padB+5,'0',{fill:o.muted,'font-family':F.SG,'font-size':13,'text-anchor':'end'});
+  ser.forEach((p,i)=>{const x=sx(p.t),y=sy.f(p.v),last=i===ser.length-1;el(s,'line',{x1:x,y1:H-padB,x2:x,y2:y,stroke:last?o.accent:o.stem,'stroke-width':3});el(s,'circle',{cx:x,cy:y,r:last?12:8,fill:last?o.accent:o.dot});txt(s,x,y-18,fmt(p.v,ind.decimals),{fill:o.ink,'font-family':o.numF,'font-size':last?22:16,'font-weight':800,'text-anchor':'middle'});txt(s,x,H-padB+24,String(Math.round(toNum(p.t))),{fill:o.muted,'font-family':F.SG,'font-size':13,'text-anchor':'middle'});});
+}
+function dualBars(o){const s=svg();const{W,H}=fb();const padT=64,padB=54,gap=W*0.16;
+  const mx=Math.max(o.a.v,o.b.v),base=H-padB,top=padT,scale=v=>(v/mx)*(base-top);
+  const bw=(W-gap)/2*0.62;const xa=W*0.28,xb=W*0.72;
+  [[o.a,xa,o.aCol],[o.b,xb,o.bCol]].forEach(([d,x,c])=>{const h=scale(d.v),y=base-h;el(s,'rect',{x:x-bw/2,y,width:bw,height:h,rx:6,fill:c});
+    txt(s,x,y-16,fmt(d.v,0),{fill:o.ink,'font-family':o.numF,'font-size':40,'font-weight':800,'text-anchor':'middle'});
+    txt(s,x,base+30,d.lab,{fill:o.muted,'font-family':o.bodyF,'font-size':19,'font-weight':700,'text-anchor':'middle'});});
+  // bracket for the gap (taxes)
+  const ya=base-scale(o.a.v),yb=base-scale(o.b.v);const bx=(xa+xb)/2;
+  el(s,'line',{x1:xa+bw/2+8,y1:ya,x2:bx,y2:ya,stroke:o.ink,'stroke-width':1.5,'stroke-dasharray':'4 4'});
+  el(s,'line',{x1:bx,y1:yb,x2:xb-bw/2-8,y2:yb,stroke:o.ink,'stroke-width':1.5,'stroke-dasharray':'4 4'});
+  el(s,'line',{x1:bx,y1:ya,x2:bx,y2:yb,stroke:o.ink,'stroke-width':2});
+  txt(s,bx+10,(ya+yb)/2-4,o.gapLab,{fill:o.ink,'font-family':o.dispF,'font-size':24,'font-weight':800,'text-anchor':'start'});
+  txt(s,bx+10,(ya+yb)/2+20,o.gapSub,{fill:o.muted,'font-family':o.bodyF,'font-size':16,'text-anchor':'start'});
+}
+function donutShare(part,whole,o){const s=svg();const{W,H}=fb();const cx=W*0.32,cy=H*0.5,R=Math.min(W*0.26,H*0.4),ri=R*0.62;
+  const frac=part/whole;const A=(a)=>[cx+R*Math.cos(a),cy+R*Math.sin(a)],Ai=(a)=>[cx+ri*Math.cos(a),cy+ri*Math.sin(a)];
+  el(s,'circle',{cx,cy,r:(R+ri)/2,fill:'none',stroke:o.track,'stroke-width':R-ri});
+  const a0=-Math.PI/2,a1=a0+frac*2*Math.PI,lg=frac>.5?1:0;const[x0,y0]=A(a0),[x1,y1]=A(a1),[x2,y2]=Ai(a1),[x3,y3]=Ai(a0);
+  el(s,'path',{d:`M${x0},${y0} A${R},${R} 0 ${lg} 1 ${x1},${y1} L${x2},${y2} A${ri},${ri} 0 ${lg} 0 ${x3},${y3} Z`,fill:o.accent});
+  txt(s,cx,cy-4,fmt(frac*100,0)+nb+'%',{fill:o.ink,'font-family':o.dispF,'font-size':56,'font-weight':900,'text-anchor':'middle'});
+  txt(s,cx,cy+30,o.centerSub,{fill:o.muted,'font-family':o.bodyF,'font-size':16,'text-anchor':'middle'});
+  // legend right
+  const lx=W*0.66;[[o.accent,o.legA],[o.track,o.legB]].forEach(([c,t],i)=>{const y=cy-24+i*46;el(s,'rect',{x:lx,y:y-16,width:22,height:22,rx:5,fill:c});txt(s,lx+32,y+2,t,{fill:o.ink,'font-family':o.bodyF,'font-size':19,'font-weight':600,'text-anchor':'start'});});
+}
+const PERSON='M12 2.6c1.9 0 3.4 1.5 3.4 3.4S13.9 9.4 12 9.4 8.6 7.9 8.6 6 10.1 2.6 12 2.6zm6 18.8H6v-2.2c0-3 3.1-4.8 6-4.8s6 1.8 6 4.8v2.2z';
+function isotype(ind,o){const s=svg();const{W,H}=fb();const total=ind.latest.v,each=o.each,n=Math.round(total/each);
+  const cols=o.cols||8,rows=Math.ceil(n/cols),cw=(W-20)/cols,ch=Math.min((H-70)/rows,cw*1.05),sz=Math.min(cw,ch)*0.82;
+  const blockH=rows*ch,yoff=Math.max(6,(H-40-blockH)/2);
+  for(let i=0;i<n;i++){const r=Math.floor(i/cols),c=i%cols;const x=10+c*cw+(cw-sz)/2,y=yoff+r*ch+(ch-sz)/2;const g=el(s,'g',{transform:`translate(${x},${y}) scale(${sz/24})`});el(g,'path',{d:o.icon||PERSON,fill:i<o.fillN?o.accent:o.faint});}
+  txt(s,10,H-16,`1 ${o.glyph||'figūra'} = ${fmt(each,each<1?1:0)} ${o.eachUnit}`,{fill:o.muted,'font-family':o.bodyF,'font-size':17,'font-weight':600,'text-anchor':'start'});
+}
+const SHIP='M2 20h20l-2 3H4l-2-3zm2-2 1-6h14l1 6H4zm4-8V6h8v4H8zm2-2h4V7h-4v1z';
+
+// ---------- 15 styles ----------
+const STYLES={
+ 1(){const ind=idOf('pop');frame({bg:'#F6F1E7',ink:'#20302B',muted:'#6C7A72',acc:'#2E7D6B',dispF:F.Fr,bodyF:F.Hk,numF:F.Fr,
+   eyebrow:'Gyventojai · Lietuva',head:'Gyventojų nebemažėja',dek:'Nuolatinių gyventojų skaičius laikotarpio pradžioje, mėnesiais. Po nuosmukio 2022-aisiais skaičius atsigavo ir laikosi ties 2,9 mln.',
+   stat:fmt(ind.latest.v,0),unit:'tūkst. gyv.',footDate:ind.latest.t,rule:'#d8cdb6'});
+   lineArea(ind,{stroke:'#2E7D6B',gradTop:'#2E7D6B',gradBot:'#2E7D6B',grid:'#c9bda4',ink:'#20302B',muted:'#6C7A72',numF:F.Fr,bodyF:F.Hk,bg:'#F6F1E7',every:1});},
+ 2(){const ind=idOf('unemp'),vs=ind.series.map(p=>p.v),pk=Math.max(...vs),lo=Math.min(...vs);frame({bg:'#F1F4F6',ink:'#1B2430',muted:'#5C6773',acc:'#E5533D',dispF:F.Archivo,bodyF:F.Hk,numF:F.Archivo,
+   eyebrow:'Darbo rinka · nedarbas',head:'Nedarbas nukrito nuo 2023-ųjų piko',dek:`Nedarbo lygis (15 iki 74 m. amžiaus), mėnesiniai duomenys, 5 metai. Aukščiausias ${fmt(pk,1)}${nb}%, žemiausias ${fmt(lo,1)}${nb}%.`,
+   stat:fmt(ind.latest.v,1),unit:'% bedarbių',footDate:ind.latest.t,rule:'#d3dae0',headCss:'font-weight:800'});
+   lineArea(ind,{zero:'exact',stroke:'#E5533D',gradTop:'#E5533D',gradBot:'#E5533D',grid:'#c4ccd3',ink:'#1B2430',muted:'#5C6773',numF:F.Archivo,bodyF:F.Hk,bg:'#F1F4F6',markPeak:true,markLow:true,peakTxt:'Aukščiausias',lowTxt:'Žemiausias'});},
+ 3(){const ind=idOf('emp');frame({bg:'#F4EFE4',ink:'#26221A',muted:'#6F6656',acc:'#1F8A70',dispF:F.Anton,bodyF:F.Hk,numF:F.Anton,
+   eyebrow:'Darbo rinka · užimtumas',head:'Dirba beveik 1,5 mln. žmonių',dek:'Užimtų gyventojų skaičius, ketvirčiais. Kiekviena figūra žymi 50 tūkst. žmonių.',
+   stat:fmt(ind.latest.v,0),unit:'tūkst. užimtų',footDate:ind.latest.t,headCss:'text-transform:uppercase',rule:'#ddd0b8'});
+   isotype(ind,{each:50,fillN:99,accent:'#1F8A70',faint:'#d8cfba',cols:10,glyph:'figūra',eachUnit:'tūkst. žmonių',bodyF:F.Hk,muted:'#6F6656'});},
+ 4(){const ind=idOf('wage_gr'),y=yoy(ind);frame({bg:'#EEF4EF',ink:'#17251C',muted:'#5D6E62',acc:'#1E9E57',dispF:F.Out,bodyF:F.Hk,numF:F.Out,
+   eyebrow:'Darbo rinka · atlyginimai',head:`Bruto atlyginimas per metus paaugo ${fmt(y.pct,1)}${nb}%`,dek:'Šalies ūkio vidutinis mėnesinis bruto darbo užmokestis, ketvirčiais. Palyginta su tuo pačiu praėjusių metų ketvirčiu.',
+   stat:fmt(ind.latest.v,0),unit:'EUR (bruto)',footDate:ind.latest.t,rule:'#cfe0d4'});
+   columns(ind,{bar:'#A8D5BA',accent:'#1E9E57',grid:'#bcd0c2',ink:'#17251C',numF:F.Out,last:24,rx:4});},
+ 5(){const gr=idOf('wage_gr'),net=idOf('wage_net');const wedge=gr.latest.v-net.latest.v;frame({bg:'#F5F3EF',ink:'#1C2230',muted:'#5E6472',acc:'#E4572E',dispF:F.Archivo,bodyF:F.Hk,numF:F.Archivo,
+   eyebrow:'Darbo rinka · į rankas',head:`Nuo bruto iki neto dingsta ${fmt(wedge/gr.latest.v*100,0)}${nb}%`,dek:'Vidutinis mėnesinis atlyginimas: priskaičiuota prieš mokesčius ir gauta į rankas.',
+   stat:fmt(net.latest.v,0),unit:'EUR į rankas',footDate:net.latest.t,footId:'wage_net',headCss:'font-weight:800',rule:'#ddd8ce'});
+   dualBars({a:{v:gr.latest.v,lab:'Bruto (priskaičiuota)'},b:{v:net.latest.v,lab:'Neto (į rankas)'},aCol:'#2B3A67',bCol:'#E4572E',ink:'#1C2230',muted:'#5E6472',numF:F.Archivo,bodyF:F.Hk,dispF:F.Archivo,gapLab:'−'+fmt(wedge,0)+' EUR',gapSub:'mokesčiai ir įmokos'});},
+ 6(){const p=idOf('pension'),w=idOf('wage_gr'),share=p.latest.v/w.latest.v*100;frame({bg:'#F3F0F7',ink:'#241C33',muted:'#665C78',acc:'#7A4FD6',dispF:F.Fr,bodyF:F.Hk,numF:F.Fr,
+   eyebrow:'Socialinė sritis · pensijos',head:`Pensija sudaro ${fmt(share,0)}${nb}% vidutinio atlyginimo`,dek:`Vidutinė senatvės pensija, palyginta su vidutiniu bruto atlyginimu, ${periodLabel(p.latest.t)}.`,
+   stat:fmt(p.latest.v,0),unit:'EUR/mėn.',footDate:p.latest.t,footId:'pension',rule:'#ded4ee'});
+   donutShare(p.latest.v,w.latest.v,{accent:'#7A4FD6',track:'#d9cdee',ink:'#241C33',muted:'#665C78',dispF:F.Fr,bodyF:F.Hk,centerSub:'nuo atlyginimo',legA:'Vid. pensija · '+fmt(p.latest.v,0)+' EUR',legB:'Vid. bruto atlyg. · '+fmt(w.latest.v,0)+' EUR'});},
+ 7(){const ind=idOf('infl'),pkv=Math.max(...ind.series.map(p=>p.v));frame({bg:'#F7EFE0',ink:'#3A230F',muted:'#7C6448',acc:'#D2641E',dispF:F.Anton,bodyF:F.Hk,numF:F.Anton,
+   eyebrow:'Kainos · infliacija',head:'Po didžiojo šuolio infliacija vėl kyla',dek:`Metinė infliacija (vartotojų kainos, palyginti su praėjusiais metais). Po 2022-ųjų piko (${fmt(pkv,1)}${nb}%) nukrito, o 2026-aisiais vėl spartėja.`,
+   stat:fmt(ind.latest.v,1),unit:'% per metus',footDate:ind.latest.t,headCss:'text-transform:uppercase',rule:'#e4d3b6'});
+   ridgeline(ind,{gradTop:'#D2641E',gradBot:'#F2B36A',stroke:'#B84E12',grid:'#dcc9a8',ink:'#3A230F',muted:'#7C6448',dispF:F.Anton,numF:F.Anton,bodyF:F.Hk,bg:'#F7EFE0',every:1});},
+ 8(){const ind=idOf('gdp'),y=yoy(ind);frame({bg:'#EDF2EC',ink:'#16261B',muted:'#566B5B',acc:'#256B4A',dispF:F.SG,bodyF:F.Hk,numF:F.SG,
+   eyebrow:'Ekonomika · BVP',head:`BVP per metus išaugo ${fmt(y.pct,0)}${nb}%`,dek:'Bendrasis vidaus produktas to meto kainomis (su kainų kilimu), ketvirčiais, mln. EUR; pokytis lygina tuos pačius ketvirčius. Pirmas metų ketvirtis paprastai žemiausias dėl sezoniškumo.',
+   stat:fmt(ind.latest.v,0),unit:'mln. EUR/ketv.',footDate:ind.latest.t,rule:'#cddccf',headCss:'font-weight:700'});
+   lineArea(ind,{zero:'exact',stroke:'#256B4A',gradTop:'#256B4A',gradBot:'#256B4A',grid:'#c3d4c6',ink:'#16261B',muted:'#566B5B',numF:F.SG,bodyF:F.Hk,bg:'#EDF2EC',every:1});},
+ 9(){const ind=idOf('gdp_gr');frame({bg:'#F4F4F1',ink:'#141414',muted:'#5a5a56',acc:'#D8402C',dispF:F.SM,bodyF:F.SM,numF:F.SG,
+   eyebrow:'Ekonomika · augimas',head:'Nuo 2020-ųjų BVP traukėsi tik du ketvirčius',dek:'BVP pokytis, palyginti su praėjusiais metais (sezoniškai pakoreguota), %.',
+   stat:'+'+fmt(ind.latest.v,1),unit:'% per metus',footDate:ind.latest.t,footId:'gdp_gr',headCss:'font-weight:700',rule:'#111'});
+   diverging(ind,{pos:'#1F1F1F',neg:'#D8402C',accent:'#0E8A5F',grid:'#141414',ink:'#141414',numF:F.SM,last:32,every:2});},
+ 10(){const ind=idOf('gdp_pc'),f0=ind.series[0];frame({bg:'#FBF6EE',ink:'#2A2013',muted:'#7A6A50',acc:'#C98A1E',dispF:F.Out,bodyF:F.Hk,numF:F.Out,
+   eyebrow:'Ekonomika · gerovė',head:`Vienam gyventojui jau ${fmt(ind.latest.v/1000,1)} tūkst. EUR per ketvirtį`,dek:`Bendrasis vidaus produktas to meto kainomis, tenkantis vienam gyventojui, ketvirčiais. ${periodLabel(f0.t)} buvo ${fmt(f0.v,0)} EUR.`,
+   stat:fmt(ind.latest.v,0),unit:'EUR/ketv.',footDate:ind.latest.t,footId:'gdp_pc',rule:'#e7dcc7'});
+   lineArea(ind,{zero:'exact',stroke:'#C98A1E',gradTop:'#E8B45A',gradBot:'#C98A1E',grid:'#e0d4bd',ink:'#2A2013',muted:'#7A6A50',numF:F.Out,bodyF:F.Hk,bg:'#FBF6EE',every:1});},
+ 11(){const ind=idOf('rnd'),vs=ind.series.map(p=>p.v),mn=Math.min(...vs),mx=Math.max(...vs);frame({bg:'#FAFAF7',ink:'#152238',muted:'#5A6474',acc:'#2563C9',dispF:F.SG,bodyF:F.Hk,numF:F.SG,
+   eyebrow:'Ekonomika · inovacijos',head:`MTEP išlaidos stovi ties ${fmt(ind.latest.v,1)}${nb}% BVP`,dek:`Išlaidos moksliniams tyrimams ir plėtrai, palyginti su BVP, metais. Nuo ${ind.series[0].t} m. svyruoja tarp ${fmt(mn,2)} ir ${fmt(mx,2)}${nb}%.`,
+   stat:fmt(ind.latest.v,2),unit:'% nuo BVP',footDate:ind.latest.t,footId:'rnd',rule:'#e6e6df'});
+   lollipop(ind,{stem:'#c3ccd9',dot:'#8fa2bd',accent:'#2563C9',grid:'#d5d5cd',ink:'#152238',muted:'#5A6474',numF:F.SG});},
+ 12(){const ind=idOf('exp'),vs=ind.series.map(p=>p.v);frame({bg:'#EEF3F8',ink:'#122536',muted:'#556676',acc:'#1D6FB8',dispF:F.Out,bodyF:F.Hk,numF:F.Out,
+   eyebrow:'Prekyba · eksportas',head:`Eksportas siekia ${fmt(ind.latest.v/1000,1)} mlrd. EUR per mėnesį`,dek:`Prekių eksportas to meto kainomis, mėnesiais, mln. EUR. Per penkerius metus svyravo nuo ${fmt(Math.min(...vs),0)} iki ${fmt(Math.max(...vs),0)}.`,
+   stat:fmt(ind.latest.v,0),unit:'mln. EUR/mėn.',footDate:ind.latest.t,footId:'exp',rule:'#d3dfe9'});
+   lineArea(idOf('exp'),{zero:'exact',stroke:'#1D6FB8',gradTop:'#1D6FB8',gradBot:'#1D6FB8',grid:'#cbd8e4',ink:'#122536',muted:'#556676',numF:F.Out,bodyF:F.Hk,bg:'#EEF3F8',every:1});},
+ 13(){const e=idOf('exp'),i=idOf('imp'),nDef=i.series.filter((p,k)=>p.v>e.series[k].v).length;const bal=e.latest.v-i.latest.v;e.tag='Eksportas';i.tag='Importas';frame({bg:'#F5F1EA',ink:'#232019',muted:'#6B6355',acc:'#C24A34',dispF:F.Archivo,bodyF:F.Hk,numF:F.Archivo,
+   eyebrow:'Prekyba · balansas',head:'Importuojame daugiau nei parduodame',dek:`Prekių eksportas ir importas, mėnesiais, mln. EUR. Importas viršijo eksportą ${nDef} iš ${i.series.length} rodomų mėnesių.`,
+   stat:'−'+fmt(Math.abs(bal),0),unit:'mln. EUR deficitas',footDate:i.latest.t,footId:'imp',headCss:'font-weight:800',rule:'#ded7ca'});
+   dualArea(e,i,{fillA:'rgba(46,125,107,.30)',strokeA:'#2E7D6B',fillB:'rgba(194,74,52,.16)',strokeB:'#C24A34',grid:'#d6cebe',bg:'#F5F1EA',bodyF:F.Hk,every:1});},
+ 14(){const ind=idOf('retail');frame({bg:'#FBF1E4',ink:'#31220F',muted:'#7A6444',acc:'#E08A1E',dispF:F.Anton,bodyF:F.Hk,numF:F.Anton,
+   eyebrow:'Vartojimas · mažmena',head:`Mažmeninė prekyba siekia ${fmt(ind.latest.v/1000,1)} mlrd. EUR per mėnesį`,dek:'Mažmeninės prekybos įmonių apyvarta be PVM to meto kainomis, mėnesiais, mln. EUR, paskutiniai 36 mėnesiai.',
+   stat:fmt(ind.latest.v,0),unit:'mln. EUR/mėn.',footDate:ind.latest.t,footId:'retail',headCss:'text-transform:uppercase',rule:'#ebd7ba'});
+   columns(ind,{bar:'#F2C889',accent:'#E08A1E',grid:'#e2ceac',ink:'#31220F',numF:F.Anton,last:36,rx:2,every:1});},
+ 15(){const ind=idOf('port');frame({bg:'#EFF3F5',ink:'#14252E',muted:'#516470',acc:'#0F6E8C',dispF:F.Out,bodyF:F.Hk,numF:F.Out,
+   eyebrow:'Logistika · Klaipėdos uostas',head:`Per uostą kas mėnesį juda apie ${fmt(ind.latest.v,0)} mln. tonų`,dek:'Perkrauta krovinių Klaipėdos valstybiniame jūrų uoste ir Būtingės terminale per mėnesį.',
+   stat:fmt(ind.latest.v,1),unit:'mln. t/mėn.',footDate:ind.latest.t,footId:'port',rule:'#d4dee2'});
+   isotype(ind,{each:0.2,fillN:99,accent:'#0F6E8C',faint:'#cdd9de',cols:7,icon:SHIP,glyph:'laivas',eachUnit:'mln. t',bodyF:F.Hk,muted:'#516470'});},
+};
+
+fetch(new URLSearchParams(location.search).get('d')||'data.json').then(r=>r.json()).then(d=>{DATA=d;requestAnimationFrame(()=>{(STYLES[S]||STYLES[1])();document.body.dataset.ready='1';});});
+</script></body></html>
